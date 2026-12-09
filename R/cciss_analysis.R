@@ -398,10 +398,10 @@ plot_spparea <- function(dbCon,
     cciss_spp[, HistSuit := 1 - (HistSuit - 1) / 4]
   } else {
     cciss_spp[,SppSuit := 0]
-    cciss_spp[Newsuit <= 3, SppSuit := 1]
+    cciss_spp[Newsuit < 3.5, SppSuit := 1]
     
     cciss_spp[,HistSuit := 0]
-    cciss_spp[Curr <= 3, HistSuit := 1]
+    cciss_spp[Curr < 3.5, HistSuit := 1]
   }
   
   cciss_sum <- cciss_spp[,.(SppArea = sum(SppSuit)), by = .(Spp, zone, FuturePeriod)]
