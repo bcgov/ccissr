@@ -501,7 +501,7 @@ calc_spp_persist_expand <- function(
   new_suit_expr <- if (fractional) {
     "1.0 - (NewSuit_code_clean - 1) / 4.0"
   } else {
-    "CASE WHEN NewSuit_code_clean <> 5 THEN 1 ELSE 0 END"
+    "CASE WHEN NewSuit_code_clean < 3.5 THEN 1 ELSE 0 END"
   }
   
   periods_use <- if(is.null(periods)) "" else sprintf("AND e.period IN ('%s')", paste(periods, collapse = "','"))
@@ -509,13 +509,13 @@ calc_spp_persist_expand <- function(
   hist_suit_expr <- if (fractional) {
     "1.0 - (HistSuit_code_clean - 1) / 4.0"
   } else {
-    "CASE WHEN HistSuit_code_clean <> 5 THEN 1 ELSE 0 END"
+    "CASE WHEN HistSuit_code_clean < 3.5 THEN 1 ELSE 0 END"
   }
   
   mapped_expr <- if (fractional) {
     "SUM( (1.0 - (Suit_code - 1) / 4.0) * BGC_Tot )"
   } else {
-    "SUM( (CASE WHEN Suit_code = 5 THEN 0 ELSE 1 END) * BGC_Tot )"
+    "SUM( (CASE WHEN Suit_code > 3.5 THEN 0 ELSE 1 END) * BGC_Tot )"
   }
   materialise_bgc_eda(con)
   
@@ -551,7 +551,7 @@ calc_spp_persist_expand <- function(
         bgc,
         BGC_Tot,
         Edatopic,
-        CASE WHEN newfeas IS NULL OR newfeas = 4 THEN 5 ELSE newfeas END AS Suit_code
+        CASE WHEN newfeas IS NULL THEN 5 ELSE newfeas END AS Suit_code
       FROM mapped_raw
     ),
 
@@ -587,14 +587,14 @@ calc_spp_persist_expand <- function(
         -- NewSuit raw
         --
         CASE
-          WHEN st.newfeas IS NULL OR st.newfeas = 4 THEN 5
+          WHEN st.newfeas IS NULL THEN 5
           ELSE st.newfeas
         END AS NewSuit_code_clean,
         --
         -- Historic Suit (based on bgc_true)
         --
         CASE
-          WHEN sth.newfeas IS NULL OR sth.newfeas = 4 THEN 5
+          WHEN sth.newfeas IS NULL THEN 5
           ELSE sth.newfeas
         END AS HistSuit_code_clean
       FROM bgc_eda_mat e 

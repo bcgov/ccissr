@@ -390,18 +390,18 @@ plot_spparea <- function(dbCon,
   
   if(fractional) {
     cciss_spp[,SppSuit := Newsuit]
-    cciss_spp[is.na(SppSuit) | SppSuit > 3.5, SppSuit := 5]
+    cciss_spp[is.na(SppSuit), SppSuit := 5]
     cciss_spp[, SppSuit := 1 - (SppSuit - 1) / 4]
     
     cciss_spp[,HistSuit := Curr]
-    cciss_spp[is.na(HistSuit) | HistSuit > 3.5, HistSuit := 5]
+    cciss_spp[is.na(HistSuit), HistSuit := 5]
     cciss_spp[, HistSuit := 1 - (HistSuit - 1) / 4]
   } else {
     cciss_spp[,SppSuit := 0]
-    cciss_spp[Newsuit < 3.5, SppSuit := 1]
+    cciss_spp[Newsuit <= 3.5, SppSuit := 1]
     
     cciss_spp[,HistSuit := 0]
-    cciss_spp[Curr < 3.5, HistSuit := 1]
+    cciss_spp[Curr <= 3.5, HistSuit := 1]
   }
   
   cciss_sum <- cciss_spp[,.(SppArea = sum(SppSuit)), by = .(Spp, zone, FuturePeriod)]
