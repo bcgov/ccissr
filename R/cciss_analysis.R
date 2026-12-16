@@ -112,6 +112,7 @@ spp_bubbleplot <- function(persist_expand,
   }
   
   persist_expand <- copy(na.omit(persist_expand, col = c("Persistance","Expansion")))
+  persist_expand[Persistance > 0.99, Persistance := 0.99]
   period_sel <- period
   
   if(species == "auto"){
@@ -201,7 +202,7 @@ spp_bubbleplot <- function(persist_expand,
     y2 <- persist_expand[(ssp == scenario | is.na(ssp)) & Edatopic == eda_sel & spp == spp_sel, mean(Expansion), by = period][order(period), V1]
     
     # add an origin point
-    x2 <- c(1, x2)
+    x2 <- c(0.99, x2)
     y2 <- c(ylim[1]-1, y2)
     
     if(length(unique(sign(diff(x2))))==1 & sum(diff(x2))!=0){

@@ -13,8 +13,14 @@ library(duckdb)
 library(terra)
 library(data.table)
 library(climr)
+library(sf)
 
-con <- dbCon_cciss("cciss_4_2.duckdb")
+bgc <- vect("../Common_Files/WNA_BGCv13/BC_v13_clipped.gpkg")
+bgc_dissolved <- aggregate(bgc, by = "BGC", dissolve = TRUE)
+bgc_diss <- bgc_dissolved["BGC"]
+writeVector(bgc_diss, "../Common_Files/WNA_BGCv13/BC_BGC_v13_26.geojson")
+
+con <- dbCon_cciss("bc_2km_colin.duckdb")
 bgcs <- vect("../Common_Files/WNA_BGCv13/BGC_BC_v13_Jan21.gdb/")
 bgcs <- bgcs["MAP_LABEL"]
 names(bgcs) <- "BGC"
@@ -45,7 +51,7 @@ BGCmodel <- readRDS("../Common_Files/WNA_BGCv13/BGCmodel_WNA_V4.2gini.rds")
 
 gcms_cciss <- c("ACCESS-ESM1-5", "CNRM-ESM2-1", "EC-Earth3", "GFDL-ESM4",
                 "GISS-E2-1-G", "MIROC6", "MPI-ESM1-2-HR", "MRI-ESM2-0")
-predict_bgc(con, dem_table, BGCmodel, vars_needed, gcms_cciss, periods_use = list_gcm_periods(), max_runs_use = 3L, obs_2001_2020 = TRUE)
+predict_bgc(con, dem_table, BGCmodel, vars_needed, gcms_cciss, periods_use = "2041_2060", max_runs_use = 3L, obs_2001_2020 = TRUE, refperiod = TRUE)
 ```
 
 ```{r}
@@ -55,8 +61,164 @@ dbGetQuery(con, "select * from bgc_raw limit 5;")
 # Novelty
 
 ```{r}
-pts <- fread("../Common_Files/points_WNA_simple200_v13_26.csv")
-cciss_novelty(con, dem_table, pts)
+analog_pts <- fread("../Common_Files/WNA_BGCv13/points_WNA_simple200_v13_26.csv")
+analog_pts_old <- fread("../Common_Files/points_WNA_simple200.csv")
+analog_pts_old[,id := seq_along(elev)]
+target_pts <- climr::dem_to_table(dem)
+cciss_novelty(con, dem_table, ptstmp)
 ensemble_novelty(con)
 plot_novelty(con, dem, period = "2081_2100")
+```
+
+## Figure out Novelty Bug
+
+```{r}
+vars_needed <- c("CMD_sm", "DDsub0_sp", "DD5_sp", "Eref_sm", "Eref_sp", "EXT", 
+                 "MWMT", "NFFD_sm", "NFFD_sp", "PAS_an", "PAS_sp", "SHM", "Tave_sm", "Tave_sp", "Tmax_sm", "Tmax_sp", "Tmin_an", "Tmin_at", "Tmin_sm", 
+                 "Tmin_sp", "Tmin_wt","CMI_an", "PPT_05","PPT_06","PPT_07","PPT_08","PPT_09","PPT_at","PPT_wt","CMD_07","CMD_an"
+)
+
+vars_expert <- c("CMD_sm", "DDsub0_sp", "DD5_sp", "Eref_sm", "Eref_sp", "EXT", 
+"MWMT", "NFFD_sm", "NFFD_sp", "PAS_an", "PAS_sp", "SHM", "Tave_sm", 
+"Tave_sp", "Tmax_sm", "Tmax_sp", "Tmin_an", "Tmin_at", "Tmin_sm", 
+"Tmin_sp", "Tmin_wt", "CMI_an", "PPT_MJ", "PPT_JAS", "CMD.total"
+)
+
+BGCmodel <- readRDS("../Common_Files/BGCmodel_WNA_V2.1.rds")
+
+clim_dat <- climr::downscale(dem_table, 
+                      which_refmap = "refmap_climr",
+                      gcms = gcm,
+                      gcm_periods = "2001_2020",
+                      ssps = "ssp245",
+                      run_nm = run,
+                      vars = vars_needed,
+                      nthread = 6,
+                      return_refperiod = FALSE)
+
+clim_dat <- climr::downscale(dem_table, 
+                      which_refmap = "refmap_climr",
+                      vars = vars_needed,
+                      nthread = 6,
+                      return_refperiod = TRUE)
+addVars(clim_dat)
+clim_dat <- na.omit(clim_dat)
+setnames(clim_dat, old = c("PAS_an", "Tmin_an","CMI_an","CMD_an"), new = c("PAS","Tmin","CMI","CMD"))
+
+temp <- predict(BGCmodel, data = clim_dat, num.threads = 8)
+dat <- data.table(cellnum = clim_dat$id, bgc_pred = temp$predictions)
+```
+
+```{r}
+# clim.pts <- downscale(xyz = analog_pts_old, which_refmap = "refmap_climr",
+#                         vars = list_vars())
+clim.pts <- downscale(analog_pts_old, 
+                 which_refmap = "refmap_climr", 
+                 return_refperiod = TRUE,
+                 vars = nov_vars)
+clim.pts[analog_pts_old, BGC := i.BGC, on = "id"]
+
+  # nov_vars <- as.vector(outer(c("Tmin", "Tmax", "PPT"), c("wt", "sp", "sm", "at"), paste, sep = "_"))
+  # tmp <- c("id","PERIOD",nov_vars)
+  # clim.pts <- clim.pts[,..tmp]
+
+  
+  # historical interannual climatic variability at the geographic centroids of the training points
+  pts.mean <- analog_pts_old[, lapply(.SD, mean), by = BGC]
+  pts.mean$id <- 1:dim(pts.mean)[1]
+  clim.icv.pts <- downscale(xyz = pts.mean,
+                            which_refmap = "refmap_climr",
+                            obs_years = 1961:1990,
+                            obs_ts_dataset = "cru.gpcc",
+                            return_refperiod = FALSE,
+                            vars = nov_vars,
+                            db_option = "local")
+  # gcms_use <- dbGetQuery(con, "select distinct gcm from bgc_raw")[,1]
+  #ssps_use <- dbGetQuery(con, "select distinct ssp from bgc_raw")[,1]
+  gcm <- "ACCESS-ESM1-5"
+  ssp <- "ssp245"
+  run <- "r1i1p1f1"
+res <- downscale(dem_table, 
+                 which_refmap = "refmap_climr", 
+                 gcms = gcm, 
+                 ssps = ssp, 
+                 gcm_periods = '2001_2020', 
+                 run_nm = run,
+                 return_refperiod = FALSE,
+                 vars = nov_vars)
+
+res <- downscale(dem_table, 
+                 which_refmap = "refmap_climr", 
+                 return_refperiod = TRUE,
+                 vars = nov_vars)
+res <- res[!is.na(Tmin_sm),]
+res[is.na(res)] <- 0
+
+vars_temp <- c("id","PERIOD",nov_vars)
+##novelty
+clim_nov <- res[,..vars_temp]
+# bgc <- dbGetQuery(con, glue_sql("select * from bgc_raw where ssp = {ssp} and gcm = {gcm} and run = {run} and period = '2041_2060'", .con = con))
+# setDT(bgc)
+setnames(clim_nov, old = c("id","GCM","SSP","RUN","PERIOD"), new = c("cellnum","gcm","ssp","run","period"))
+clim_nov[dat, bgc_pred := i.bgc_pred, on = c("cellnum","gcm","ssp","run","period")]
+setnames(clim_nov, old = c("id"), new = c("cellnum"))
+clim_nov[dat, bgc_pred := i.bgc_pred, on = c("cellnum")]
+
+clim.pts[analog_pts_old, BGC := i.BGC, on = "id"]
+t1 <- clim.pts[BGC == "CWHwh1",]
+t2 <- clim_nov[bgc_pred == "CWHwh1",]
+
+p1 <- analog_pts_old[BGC == "CWHwh1",]
+p2 <- dem_table[id %in% t2$cellnum,]
+
+hist(t1$PPT_wt)
+
+clim_nov <- na.omit(clim_nov)
+#clim_nov <- clim_nov[bgc_pred %in% analog_pts_old$BGC,]
+
+tclimnov <- clim_nov[cellnum == 62140,]
+novelty_v2 = analog_novelty_core(clim.targets = clim_nov, 
+                                              clim.analogs = clim.pts, 
+                                              label.targets = clim_nov$bgc_pred, 
+                                              label.analogs = clim.pts$BGC, 
+                                              vars = as.vector(outer(c("Tmin", "Tmax", "PPT"), c("wt", "sp", "sm", "at"), paste, sep = "_")),
+                                              clim.icvs = clim.icv.pts,
+                                              label.icvs = pts.mean$BGC[clim.icv.pts$id],
+                                              weight.icv = 0.5,
+                                              threshold = 0.95,
+                                              pcs = NULL)
+nov_res <- data.table(cellnum = clim_nov$cellnum, novelty = novelty_v2)
+
+plot_novelty(nov_res, dem)
+rt <- copy(dem)
+values(rt) <- NA
+rt <- as.factor(rt)
+rt[clim_nov$cellnum] <- clim_nov$bgc_pred
+writeRaster(rt, "Test_Preds.tif")
+
+clim_nov[,bgc_id := as.numeric(as.factor(bgc_pred))]
+final_dem <- copy(dem)
+values(final_dem) <- NA
+final_dem[clim_nov$cellnum] <- clim_nov$bgc_id
+bgc_id <- unique(clim_nov[,.(bgc_pred,bgc_id)])
+bgc_id[subzones_colours_ref, colour := i.colour, on = c(bgc_pred = "classification")]
+
+coltab(final_dem) <- bgc_id[,.(bgc_id,colour)]
+rgbbgc <- colorize(final_dem, to = "rgb", alpha = T)
+writeRaster(rgbbgc, "Test_Preds.tif", overwrite=TRUE)  
+
+```
+
+```{r}
+summarise_preds(con)
+siteseries_preds(con)
+cciss_full_species(con, "Fd")
+
+plot_suitability_change(con, spp = "Fd", period = "2041_2060", edatope = "C4", raster_template = dem, plot = T)
+
+ensemble_predictions(con)
+ensemble_predictions(con, by_zone = TRUE, table_name = "ensemble_preds_zone")
+
+
+plot_bgc(con, "2041_2060", plot_ensemble = FALSE, gcm = "ACCESS-ESM1-5", ssp = "ssp245", run = "r1i1p1f1", raster_template = dem, by_zone = FALSE, plot = T)
 ```
